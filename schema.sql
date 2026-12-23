@@ -1,0 +1,11 @@
+create table settings(id int primary key default 1 check(id=1), pass_hash text, must_change boolean not null default true, fails int not null default 0, locked_until timestamptz, api_key_enc text, model text not null default 'gpt-4o-mini', ai_enabled boolean not null default true, api_status text not null default 'Disconnected', jd text);
+insert into settings(id) values(1);
+create table sessions(token_hash text primary key, expires_at timestamptz not null);
+create table candidates(id bigint generated always as identity primary key, created_at timestamptz not null default now(), source text, file_name text, file_hash text unique, file_b64 text, email text, phone text, data jsonb not null, score numeric, status text not null default 'AI Screening Completed', remarks text default '', questions jsonb, evaluation jsonb default '{}');
+create table logs(id bigint generated always as identity primary key, at timestamptz not null default now(), kind text, detail text, tokens int);
+alter table settings enable row level security;
+alter table sessions enable row level security;
+alter table candidates enable row level security;
+alter table logs enable row level security;
+revoke all on settings, sessions, candidates, logs from anon, authenticated;
+grant all on settings, sessions, candidates, logs to service_role;

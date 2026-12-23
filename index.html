@@ -1,0 +1,81 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aether EHS CV Screening</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+body{margin:0;font:15px/1.5 system-ui,sans-serif;background:#f3f6f5;color:#14211f}
+header{background:#0d4a42;color:#fff;padding:12px 20px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}header b{margin-right:auto}
+header button{background:transparent;border-color:#8fbdb5}
+main{max-width:1150px;margin:auto;padding:20px}
+section{background:#fff;border:1px solid #d5dfdd;border-radius:8px;padding:16px;margin-bottom:16px;overflow-x:auto}
+button,input,select,textarea{font:inherit;padding:7px 10px;border:1px solid #b9c8c5;border-radius:6px}
+button{background:#0d6b5e;color:#fff;cursor:pointer}
+textarea{width:100%;box-sizing:border-box;min-height:70px}
+table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #e0e8e6;padding:7px;text-align:left;vertical-align:top}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;align-items:center}
+#msg{position:fixed;bottom:12px;right:12px;background:#14211f;color:#fff;padding:10px 16px;border-radius:6px}#msg:empty{display:none}
+@media print{header,button,input[type=file],#msg{display:none}section{border:0}}
+</style></head><body><header id="nav" hidden><b>Aether EHS screening</b><button onclick="home()">Candidates</button><button onclick="compare()">Compare</button><button onclick="config()">AI settings</button><button onclick="activity()">Activity</button><button onclick="logout()">Sign out</button></header><main id="app"></main><div id="msg" role="status"></div>
+<script>
+const API="https://gigxauobdcpoveafaiky.supabase.co/functions/v1/api";
+pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+let token="",all=[],picked=new Set();
+const $=i=>document.getElementById(i);
+const esc=v=>String(Array.isArray(v)?v.join(", "):v??"Not Mentioned").replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+const say=(t,keep)=>{$("msg").textContent=t;clearTimeout(say.t);if(!keep)say.t=setTimeout(()=>$("msg").textContent="",6000)};
+async function call(action,body={}){
+ const r=await fetch(API,{method:"POST",headers:{"content-type":"application/json","x-token":token},body:JSON.stringify({action,...body})});
+ const j=await r.json();if(!r.ok){if(r.status==401&&action!="login")logout();say(j.error||j.message);throw Error(j.error)}return j}
+const view=h=>{$("app").innerHTML=h;scrollTo(0,0)};
+function logout(){token="";all=[];picked.clear();$("nav").hidden=true;view(`<section style="max-width:320px;margin:10vh auto"><h2>Sign in</h2><div class="row"><input id="u" placeholder="ID" aria-label="ID"><input id="p" type="password" placeholder="Password" aria-label="Password" onkeydown="if(event.key=='Enter')login()"><button onclick="login()">Sign in</button></div></section>`)}
+async function login(){const j=await call("login",{id:$("u").value,password:$("p").value});token=j.token;if(j.must_change)view(`<section><h2>Set a new password</h2><p>The starting password is easy to guess. Choose at least 8 characters.</p><input id="np" type="password" aria-label="New password"> <button onclick="newPass()">Save password</button></section>`);else home()}
+async function newPass(){await call("password",{password:$("np").value});say("Password saved");home()}
+async function home(){$("nav").hidden=false;all=await call("list");
+ view(`<section><h2>Upload CVs</h2><div class="row"><input type="file" id="files" multiple accept=".pdf,.docx" aria-label="CV files"><input id="src" placeholder="Candidate source (e.g. Naukri)"><button onclick="upload()">Scan CVs</button></div></section>
+ <section><div class="row"><input id="q" placeholder="Search name, company, education, industry, certification" size="45" oninput="rows()"><input id="ms" type="number" placeholder="Min score" oninput="rows()"><input id="mx" type="number" placeholder="Min years" oninput="rows()"><select id="st" onchange="rows()" aria-label="Status"><option value="">All statuses</option>${opts("")}</select></div>
+ <div class="row"><button onclick="compare()">Compare selected</button><button onclick="excel(shown())">Export Excel</button></div><table><thead><tr><th></th><th>ID</th><th>Candidate</th><th>Current role</th><th>Total / EHS years</th><th>JD match</th><th>Status</th></tr></thead><tbody id="tb"></tbody></table></section>`);rows()}
+const STAT=["CV Received","AI Screening Completed","Under HR Review","Shortlisted","Interview Scheduled","Technical Interview Completed","Final Interview","Selected","Rejected","On Hold"];
+const opts=v=>STAT.map(s=>`<option ${s==v?"selected":""}>${s}</option>`).join("");
+const band=s=>s>=85?"Strong Match":s>=70?"Good Match":s>=55?"Partial Match":"Low Match";
+const shown=()=>all.filter(c=>JSON.stringify([c.data.basic,c.data.education,c.data.certifications,c.data.employment]).toLowerCase().includes($("q").value.toLowerCase())&&c.score>=+$("ms").value&&c.data.timeline.total>=+$("mx").value&&(!$("st").value||c.status==$("st").value));
+function rows(){$("tb").innerHTML=shown().map(c=>{const b=c.data.basic,t=c.data.timeline;return`<tr><td><input type="checkbox" aria-label="Select" ${picked.has(c.id)?"checked":""} onchange="this.checked?picked.add(${c.id}):picked.delete(${c.id})"></td><td>CV-${c.id}</td><td><button onclick="show(${c.id})">${esc(b.name)}</button></td><td>${esc(b.current_designation)}<br>${esc(b.current_company)}</td><td>${t.total} / ${t.ehs}</td><td><b>${c.score}%</b><br>${band(c.score)}</td><td>${esc(c.status)}</td></tr>`}).join("")||`<tr><td colspan="7">No candidates to show. Upload CVs above or clear the filters.</td></tr>`}
+const b64=f=>new Promise(r=>{const x=new FileReader();x.onload=()=>r(x.result.split(",")[1]);x.readAsDataURL(f)});
+async function read(f){const buf=await f.arrayBuffer();if(/\.docx$/i.test(f.name))return(await mammoth.extractRawText({arrayBuffer:buf})).value;
+ const d=await pdfjsLib.getDocument({data:buf}).promise;let t="";for(let i=1;i<=d.numPages;i++)t+=(await(await d.getPage(i)).getTextContent()).items.map(x=>x.str+(x.hasEOL?"\n":" ")).join("");return t}
+async function upload(){const fs=[...$("files").files],src=$("src").value||"Not Mentioned",out=[];let n=0;
+ for(const f of fs){say(`Scanning ${++n} of ${fs.length}: ${f.name}`,1);try{if(!/\.(pdf|docx)$/i.test(f.name))throw Error("Save it as PDF or DOCX");if(f.size>5e6)throw Error("File is over 5 MB");await call("upload",{name:f.name,source:src,text:await read(f),file:await b64(f)})}catch(e){out.push(f.name+": "+e.message)}}
+ await home();say(`${fs.length-out.length} of ${fs.length} scanned. ${out.join(" | ")}`,1)}
+const list=(h,a)=>`<h3>${h}</h3><ul>${(a?.length?a:["None identified"]).map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`;
+const table=(h,r)=>`<table><tr>${h.map(x=>`<th>${x}</th>`).join("")}</tr>${r.map(x=>`<tr>${x.map(y=>`<td>${esc(y)}</td>`).join("")}</tr>`).join("")}</table>`;
+function show(id){const c=all.find(x=>x.id==id),d=c.data,t=d.timeline,ev=c.evaluation||{};
+ view(`<section><h2>${esc(d.basic.name)} (CV-${id}): ${c.score}% ${band(c.score)}</h2><div class="row"><button onclick="download(${id})">Download CV</button><button onclick="print()">Save report as PDF</button><button onclick="remove(${id})" id="del">Delete candidate</button></div>
+ ${table(["Field","Value"],[...Object.entries(d.basic).map(([k,v])=>[k.replaceAll("_"," "),v||"Not Mentioned"]),["Source",c.source],["Uploaded",c.created_at.slice(0,10)]])}
+ <p>${esc(d.recommendation)}</p><h3>JD scores</h3>${table(["Parameter","Weight","Score / 5","Evidence"],d.scores.map(s=>[s.parameter,s.weight+"%",s.score,s.evidence]))}
+ ${list("Strengths",d.strengths)}${list("Missing or weak areas",d.gaps)}${list("Transferable experience",d.transferable)}${list("Irrelevant experience",d.irrelevant)}${list("Verify",d.verify)}${list("Interview focus",d.interview_focus)}
+ <h3>Education</h3>${table(["Qualification","Specialisation","Institution","From","To"],d.education.map(e=>[e.qualification,e.specialisation,e.institution,e.start,e.end]))}${list("Certifications",d.certifications)}${list("Missing or unverified qualifications",d.missing_qualifications)}
+ <h3>Employment</h3>${table(["Company","Role","Industry","From","To","Responsibilities","Team / sites / reports to"],d.employment.map(e=>[e.company,e.designation,e.industry,e.start,e.end,e.responsibilities,[e.team_size,e.sites,e.reporting]]))}
+ <p>Years: total ${t.total}, EHS ${t.ehs}, process industry ${t.process}, corporate leadership ${t.corporate}. Jobs: ${t.jobs}, average ${t.average_tenure} years. Calculated from the dates above.</p>
+ <p>Chemical: ${esc(d.chemical_experience)}<br>Corporate leadership: ${esc(d.corporate_leadership)}<br>Multi-site: ${esc(d.multi_site)}<br>Progression: ${esc(d.career_progression)}</p>
+ ${list("Employment gaps over 6 months (discuss, do not penalise)",t.gaps)}${list("Overlapping employment",t.overlaps)}${list("Unclear timeline",t.unclear)}${list("Education timeline",d.education.map(e=>`${e.qualification}: ${e.start||"?"} to ${e.end||"?"}`))}</section>
+ <section><h2>Interview</h2>${c.questions?c.questions.map((q,i)=>`<p><b>${i+1}. ${esc(q.question)}</b><br><small>${esc(q.category)}. Why: ${esc(q.why)}<br>Assess: ${esc(q.expected)}<br>Strong answer: ${esc(q.strong_answer)}<br>Suggested score: ${esc(q.suggested_score)}</small></p><div class="row"><select id="r${i}" aria-label="Rating"><option value="">Rating</option>${[1,2,3,4,5].map(n=>`<option ${ev["r"+i]==n?"selected":""}>${n}</option>`).join("")}</select><input id="n${i}" size="60" placeholder="Interviewer remarks" value="${esc(ev["n"+i]||"")}"></div>`).join(""):`<button onclick="ask(${id})">Generate interview questions</button>`}</section>
+ <section><h2>HR decision</h2><select id="status" aria-label="Status">${opts(c.status)}</select><p><textarea id="rem" placeholder="HR remarks">${esc(c.remarks||"")}</textarea></p><button onclick="save(${id})">Save</button></section>`)}
+async function ask(id){say("Writing questions…",1);const q=await call("questions",{id});const c=all.find(x=>x.id==id);c.questions=q;c.evaluation={};show(id);say("Questions ready")}
+async function save(id){const c=all.find(x=>x.id==id),evaluation={};(c.questions||[]).forEach((q,i)=>{evaluation["r"+i]=$("r"+i).value;evaluation["n"+i]=$("n"+i).value});Object.assign(c,{status:$("status").value,remarks:$("rem").value,evaluation});await call("update",{id,status:c.status,remarks:c.remarks,evaluation});say("Saved")}
+async function download(id){const f=await call("file",{id}),a=document.createElement("a");a.href="data:application/octet-stream;base64,"+f.file_b64;a.download=f.file_name;a.click()}
+async function remove(id){const x=$("del");if(x.textContent!="Confirm delete"){x.textContent="Confirm delete";return}await call("delete",{id});picked.delete(id);home()}
+const FIELDS={"Company":c=>c.data.basic.current_company,"Designation":c=>c.data.basic.current_designation,"JD match":c=>c.score+"% "+band(c.score),"Total years":c=>c.data.timeline.total,"EHS years":c=>c.data.timeline.ehs,"Chemical experience":c=>c.data.chemical_experience,"Corporate leadership":c=>c.data.corporate_leadership,"Multi-site":c=>c.data.multi_site,"Education":c=>c.data.education.map(e=>e.qualification),"Certifications":c=>c.data.certifications,
+ ...Object.fromEntries(["Leadership","Compliance","PSM","Environment","Occupational health","Culture & training","Audits","Emergency","Education score"].map((n,i)=>[n+" (/5)",c=>c.data.scores[i].score])),
+ "Employment gaps":c=>c.data.timeline.gaps.join(", ")||"None identified","Education timeline":c=>c.data.education.map(e=>`${e.start||"?"} to ${e.end||"?"}`),"Positive points":c=>c.data.strengths,"Missing competencies":c=>c.data.gaps,"Verify":c=>c.data.verify,"AI recommendation":c=>c.data.recommendation};
+function compare(){const s=all.filter(c=>picked.has(c.id));if(s.length<2||s.length>10)return say("Select 2 to 10 candidates on the Candidates page");
+ const names=a=>a.map(i=>["Leadership","Compliance","PSM","Environment","Occupational health","Culture & training","Audits","Emergency","Education"][i]),idx=[...Array(9).keys()];
+ view(`<section><h2>Comparison, ranked by JD match</h2><div class="row"><button onclick="excel(all.filter(c=>picked.has(c.id)))">Export Excel</button><button onclick="print()">Save as PDF</button></div>${table(["",...s.map((c,i)=>`${i+1}. ${esc(c.data.basic.name)}`)],Object.entries(FIELDS).map(([k,f])=>[k,...s.map(f)]))}
+ ${list("Common strengths (all score 4+)",names(idx.filter(i=>s.every(c=>c.data.scores[i].score>=4))))}${list("Common weaknesses (all score 2 or less)",names(idx.filter(i=>s.every(c=>c.data.scores[i].score<=2))))}${list("Unique strengths",s.map((c,j)=>c.data.basic.name+": "+(names(idx.filter(i=>c.data.scores[i].score>=3&&s.every((o,k)=>k==j||o.data.scores[i].score<c.data.scores[i].score))).join(", ")||"none")))}</section>`)}
+function excel(s){const wb=XLSX.utils.book_new(),add=(n,r)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(r),n),txt=v=>Array.isArray(v)?v.join("; "):v;
+ add("Candidates",s.map(c=>({ID:"CV-"+c.id,Name:c.data.basic.name,Mobile:c.data.basic.mobile,Email:c.data.basic.email,Location:c.data.basic.location,...Object.fromEntries(Object.entries(FIELDS).map(([k,f])=>[k,txt(f(c))])),Status:c.status,Remarks:c.remarks})));
+ add("Questions",s.flatMap(c=>(c.questions||[]).map((q,i)=>({Candidate:c.data.basic.name,...q,Rating:c.evaluation?.["r"+i],Interviewer_remarks:c.evaluation?.["n"+i]}))));XLSX.writeFile(wb,"ehs-candidates.xlsx")}
+async function config(){const c=await call("config");view(`<section><h2>AI settings</h2><p>Provider: OpenAI. API status: <b>${c.api_status}</b></p><p><label>Model name<br><input id="model" value="${esc(c.model)}"></label></p><p><label>OpenAI API key<br><input id="key" type="password" size="40" placeholder="${c.has_key?"********":"sk-..."}" autocomplete="off"></label></p><p><label><input type="checkbox" id="on" ${c.ai_enabled?"checked":""}> AI enabled</label></p><p><label>Approved job description<textarea id="jd" rows="9">${esc(c.jd)}</textarea></label></p><div class="row"><button onclick="saveCfg()">Save configuration</button><button onclick="test()">Test connection</button></div></section><section><h2>Change password</h2><input id="np" type="password" aria-label="New password"> <button onclick="newPass()">Save password</button></section>`)}
+async function saveCfg(){await call("save",{model:$("model").value,key:$("key").value,ai_enabled:$("on").checked,jd:$("jd").value});await config();say("Configuration saved")}
+async function test(){say("Testing…",1);try{await call("test");await config();say("Connected")}catch{}}
+async function activity(){const l=await call("logs");view(`<section><h2>Usage, errors and audit trail</h2><p>Latest 300 events: ${l.filter(x=>x.kind=="ai").length} AI calls, ${l.reduce((s,x)=>s+(x.tokens||0),0)} tokens, ${l.filter(x=>x.kind=="error").length} errors.</p>${table(["Time","Type","Detail","Tokens"],l.map(x=>[new Date(x.at).toLocaleString(),x.kind,x.detail,x.tokens]))}</section>`)}
+logout();
+</script></body></html>
